@@ -3927,23 +3927,15 @@ export default function StoreDashboard({
                     Math.min(newPurchase.discountAmount || 0, grossTotal),
                   );
                   const finalAmount = Math.max(0, grossTotal - discount);
-                  return subtotal > 0 ? (
+                  return subtotal > 0 || (newPurchase.discountAmount || 0) > 0 ? (
                     <div className="bg-indigo-50 p-4 rounded-xl space-y-2 mt-2">
                       <div className="flex justify-between items-center">
                         <span className="font-bold text-indigo-700 text-sm">Subtotal:</span>
                         <span className="font-bold text-indigo-700">Rs. {subtotal.toFixed(2)}</span>
                       </div>
-                      {vatAmount > 0 && (
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-indigo-700 text-sm">
-                            VAT ({newPurchase.vatRate}%):
-                          </span>
-                          <span className="font-bold text-indigo-700">Rs. {vatAmount.toFixed(2)}</span>
-                        </div>
-                      )}
                       <div className="flex justify-between items-center gap-3">
                         <label className="font-bold text-indigo-700 text-sm">
-                          Discounted Amount:
+                          Discount:
                         </label>
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-bold text-indigo-600">- Rs.</span>
@@ -3964,6 +3956,14 @@ export default function StoreDashboard({
                           />
                         </div>
                       </div>
+                      {vatAmount > 0 && (
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-indigo-700 text-sm">
+                            VAT ({newPurchase.vatRate}%):
+                          </span>
+                          <span className="font-bold text-indigo-700">Rs. {vatAmount.toFixed(2)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between items-center pt-2 border-t border-indigo-200/70">
                         <span className="font-bold text-indigo-800 text-sm">Final Amount:</span>
                         <span className="font-bold text-indigo-700 text-xl">
