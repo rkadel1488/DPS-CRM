@@ -105,6 +105,7 @@ export interface StorePurchase {
   billNumber?: string;
   vatRate?: number;
   vatAmount?: number;
+  discountAmount?: number;
   purchaseDate: any;
   recordedBy: string;
   toCategory?: StoreCategory;

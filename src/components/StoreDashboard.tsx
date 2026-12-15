@@ -102,6 +102,7 @@ export default function StoreDashboard({
     purchaseDate: string;
     items: PurchaseItemRow[];
     vatRate: number;
+    discountAmount: number;
   }>({
     billNumber: "",
     supplier: "",
@@ -109,6 +110,7 @@ export default function StoreDashboard({
     purchaseDate: new Date().toISOString().split("T")[0],
     items: [{ productName: "", quantity: 0, costPrice: 0, vatEnabled: false }],
     vatRate: 13,
+    discountAmount: 0,
   });
   const [selectedInvoiceBillNumber, setSelectedInvoiceBillNumber] = useState<string | null>(null);
 
@@ -155,6 +157,7 @@ export default function StoreDashboard({
     productName: string;
     quantity: number;
     costPrice?: number;
+    discountAmount?: number;
     supplier?: string;
     category: StoreCategory;
     purchaseDate: string;
@@ -163,6 +166,7 @@ export default function StoreDashboard({
     productName: "",
     quantity: 0,
     costPrice: 0,
+    discountAmount: 0,
     supplier: "",
     category: "Store",
     purchaseDate: new Date().toISOString().split("T")[0],
@@ -401,6 +405,7 @@ export default function StoreDashboard({
       productName: log.productName,
       quantity: log.quantity,
       costPrice: log.costPrice || 0,
+      discountAmount: log.discountAmount || 0,
       supplier: log.supplier || "",
       category: log.category,
       purchaseDate: new Date(log.purchaseDate).toISOString().split("T")[0],
@@ -422,7 +427,10 @@ export default function StoreDashboard({
         supplier: editLogForm.supplier || "",
         purchaseDate: new Date(editLogForm.purchaseDate).toISOString(),
         ...(editingLog.type === "purchase"
-          ? { billNumber: editLogForm.billNumber || "" }
+          ? {
+              billNumber: editLogForm.billNumber || "",
+              discountAmount: editLogForm.discountAmount || 0,
+            }
           : {}),
       });
 
@@ -577,7 +585,11 @@ export default function StoreDashboard({
       if (qty === 0) return { rate: 0, rateInclVat: 0 };
       const cost = purchaseLogs.reduce((sum, l) => sum + (l.totalCost || 0), 0);
       const vat = purchaseLogs.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
-      return { rate: cost / qty, rateInclVat: (cost + vat) / qty };
+      const discount = purchaseLogs.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
+      return {
+        rate: Math.max(0, cost - discount) / qty,
+        rateInclVat: Math.max(0, cost + vat - discount) / qty,
+      };
     };
 
     const rows = dataToExport.map((p) => {
@@ -661,7 +673,8 @@ export default function StoreDashboard({
         "Item Total": l.totalCost || 0,
         "VAT Rate": l.vatRate ? `${l.vatRate}%` : "-",
         "VAT Amount": l.vatAmount || 0,
-        "Item Grand Total": (l.totalCost || 0) + (l.vatAmount || 0),
+        Discount: l.discountAmount || 0,
+        "Item Grand Total": Math.max(0, (l.totalCost || 0) + (l.vatAmount || 0) - (l.discountAmount || 0)),
         "Recorded By": l.recordedBy,
       }));
 
@@ -686,6 +699,7 @@ export default function StoreDashboard({
     const rows = Object.entries(grouped).map(([billNumber, items]) => {
       const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
       const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
+      const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
       const first = items[0];
       return {
         "Bill No.": billNumber,
@@ -694,7 +708,8 @@ export default function StoreDashboard({
         Items: items.length,
         Subtotal: subtotal,
         VAT: vatTotal,
-        "Grand Total": subtotal + vatTotal,
+        Discount: discountTotal,
+        "Grand Total": Math.max(0, subtotal + vatTotal - discountTotal),
       };
     });
 
@@ -871,11 +886,36 @@ export default function StoreDashboard({
         !typedBillNumber || /^n\/?a$/i.test(typedBillNumber)
           ? generateNaBillNumber()
           : typedBillNumber;
-      for (const item of validItems) {
+
+      const itemBreakdowns = validItems.map((item) => {
         const itemTotal = item.quantity * (item.costPrice || 0);
         const vatAmount = item.vatEnabled
           ? itemTotal * (newPurchase.vatRate / 100)
           : 0;
+        return { item, itemTotal, vatAmount, gross: itemTotal + vatAmount };
+      });
+      const totalGross = itemBreakdowns.reduce((sum, b) => sum + b.gross, 0);
+      const totalDiscount = Math.max(
+        0,
+        Math.min(newPurchase.discountAmount || 0, totalGross),
+      );
+      let remainingDiscount = Math.round(totalDiscount * 100) / 100;
+      const lastPositiveIdx = itemBreakdowns.reduce(
+        (last, b, idx) => (b.gross > 0 ? idx : last),
+        -1,
+      );
+
+      for (let idx = 0; idx < itemBreakdowns.length; idx++) {
+        const { item, itemTotal, vatAmount, gross } = itemBreakdowns[idx];
+        let itemDiscount = 0;
+        if (totalDiscount > 0 && totalGross > 0 && gross > 0) {
+          if (idx === lastPositiveIdx) {
+            itemDiscount = Math.max(0, Math.round(remainingDiscount * 100) / 100);
+          } else {
+            itemDiscount = Math.round(((gross / totalGross) * totalDiscount) * 100) / 100;
+            remainingDiscount = Math.max(0, remainingDiscount - itemDiscount);
+          }
+        }
         const itemCategory = item.category || newPurchase.category;
         const logData: Omit<StorePurchase, "id"> = {
           type: "purchase",
@@ -891,6 +931,7 @@ export default function StoreDashboard({
           ...(item.vatEnabled
             ? { vatRate: newPurchase.vatRate, vatAmount }
             : {}),
+          ...(itemDiscount > 0 ? { discountAmount: itemDiscount } : {}),
         };
 
         await addDoc(collection(db, "store_purchases"), logData);
@@ -930,6 +971,7 @@ export default function StoreDashboard({
         purchaseDate: prev.purchaseDate,
         items: [{ productName: "", quantity: 0, costPrice: 0, vatEnabled: false }],
         vatRate: prev.vatRate,
+        discountAmount: 0,
       }));
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, "store_purchases");
@@ -943,8 +985,9 @@ export default function StoreDashboard({
     const quantity = purchaseLogs.reduce((sum, l) => sum + l.quantity, 0);
     const cost = purchaseLogs.reduce((sum, l) => sum + (l.totalCost || 0), 0);
     const vat = purchaseLogs.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
+    const discount = purchaseLogs.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
     const rateInclVat =
-      quantity > 0 ? (cost + vat) / quantity : product.price || 0;
+      quantity > 0 ? Math.max(0, cost + vat - discount) / quantity : product.price || 0;
     return product.currentStock * rateInclVat;
   };
 
@@ -2000,6 +2043,12 @@ export default function StoreDashboard({
                       VAT
                     </th>
                     <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider">
+                      Discount
+                    </th>
+                    <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider">
+                      Final Amount
+                    </th>
+                    <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider">
                       Supplier
                     </th>
                     <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider pr-6">
@@ -2052,11 +2101,19 @@ export default function StoreDashboard({
                       <td className="p-4 font-medium text-gray-500">
                         {log.costPrice ? `Rs. ${log.costPrice}` : "-"}
                       </td>
-                      <td className="p-4 font-bold text-emerald-600">
+                      <td className="p-4 font-medium text-gray-700">
                         {log.totalCost ? `Rs. ${log.totalCost}` : "-"}
                       </td>
                       <td className="p-4 font-medium text-gray-500">
                         {log.vatAmount ? `Rs. ${log.vatAmount.toFixed(2)} (${log.vatRate}%)` : "-"}
+                      </td>
+                      <td className="p-4 font-medium text-rose-600">
+                        {log.discountAmount ? `- Rs. ${log.discountAmount.toFixed(2)}` : "-"}
+                      </td>
+                      <td className="p-4 font-bold text-emerald-600">
+                        {log.totalCost !== undefined && (log.totalCost > 0 || log.vatAmount)
+                          ? `Rs. ${Math.max(0, (log.totalCost || 0) + (log.vatAmount || 0) - (log.discountAmount || 0)).toFixed(2)}`
+                          : "-"}
                       </td>
                       <td className="p-4 font-medium text-gray-500">
                         {log.supplier || "-"}
@@ -2090,7 +2147,7 @@ export default function StoreDashboard({
                   ))}
                   {visiblePurchases.length === 0 && (
                     <tr>
-                      <td colSpan={isAdmin ? 14 : 13} className="p-8 text-center text-gray-500">
+                      <td colSpan={isAdmin ? 16 : 15} className="p-8 text-center text-gray-500">
                         No purchase entries found
                       </td>
                     </tr>
@@ -2162,6 +2219,9 @@ export default function StoreDashboard({
                     <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider">
                       VAT
                     </th>
+                    <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider">
+                      Discount
+                    </th>
                     <th className="p-4 font-bold text-sm text-gray-500 uppercase tracking-wider pr-6">
                       Grand Total
                     </th>
@@ -2184,6 +2244,8 @@ export default function StoreDashboard({
                   ).map(([billNumber, items]) => {
                     const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
                     const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
+                    const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
+                    const finalTotal = Math.max(0, subtotal + vatTotal - discountTotal);
                     const first = items[0];
                     return (
                       <tr
@@ -2206,8 +2268,11 @@ export default function StoreDashboard({
                         <td className="p-4 font-medium text-gray-500">
                           {vatTotal > 0 ? `Rs. ${vatTotal.toFixed(2)}` : "-"}
                         </td>
+                        <td className="p-4 font-medium text-rose-600">
+                          {discountTotal > 0 ? `- Rs. ${discountTotal.toFixed(2)}` : "-"}
+                        </td>
                         <td className="p-4 pr-6 font-bold text-emerald-600">
-                          Rs. {(subtotal + vatTotal).toFixed(2)}
+                          Rs. {finalTotal.toFixed(2)}
                         </td>
                         {isAdmin && (
                           <td className="p-4 pr-6">
@@ -2240,7 +2305,7 @@ export default function StoreDashboard({
                   })}
                   {logs.filter((log) => log.type === "purchase" && log.billNumber).length === 0 && (
                     <tr>
-                      <td colSpan={isAdmin ? 7 : 6} className="p-8 text-center text-gray-500">
+                      <td colSpan={isAdmin ? 8 : 7} className="p-8 text-center text-gray-500">
                         No invoices found
                       </td>
                     </tr>
@@ -2261,6 +2326,8 @@ export default function StoreDashboard({
               ).map(([billNumber, items]) => {
                 const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
                 const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
+                const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
+                const finalTotal = Math.max(0, subtotal + vatTotal - discountTotal);
                 const first = items[0];
                 return (
                   <div
@@ -2280,7 +2347,7 @@ export default function StoreDashboard({
                         </div>
                       </div>
                       <span className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">
-                        Rs. {(subtotal + vatTotal).toFixed(2)}
+                        Rs. {finalTotal.toFixed(2)}
                       </span>
                     </div>
                     {isAdmin && (
@@ -3538,16 +3605,54 @@ export default function StoreDashboard({
                 </div>
 
                 {editLogForm.quantity > 0 && editLogForm.costPrice !== undefined && editLogForm.costPrice > 0 && (
-                  <div className="bg-indigo-50 p-4 rounded-xl flex justify-between items-center mt-2">
-                    <span className="font-bold text-indigo-700 text-sm">
-                      Total Amount:
-                    </span>
-                    <span className="font-bold text-indigo-700 text-xl">
-                      Rs. 
-                      {(editLogForm.quantity * editLogForm.costPrice).toFixed(
-                        2,
-                      )}
-                    </span>
+                  <div className="bg-indigo-50 p-4 rounded-xl space-y-2 mt-2">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-indigo-700 text-sm">
+                        Subtotal:
+                      </span>
+                      <span className="font-bold text-indigo-700">
+                        Rs. {(editLogForm.quantity * editLogForm.costPrice).toFixed(2)}
+                      </span>
+                    </div>
+                    {editingLog.type === "purchase" && (
+                      <div className="flex justify-between items-center gap-3">
+                        <label className="font-bold text-indigo-700 text-sm">
+                          Discounted Amount:
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-indigo-600">- Rs.</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={editLogForm.quantity * editLogForm.costPrice + (editingLog.vatAmount || 0)}
+                            step="0.01"
+                            value={editLogForm.discountAmount || ""}
+                            onChange={(e) =>
+                              setEditLogForm({
+                                ...editLogForm,
+                                discountAmount: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            placeholder="0.00"
+                            className="w-28 px-3 py-1.5 bg-white border border-indigo-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-right text-indigo-900 text-sm"
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center pt-1.5 border-t border-indigo-200/70">
+                      <span className="font-bold text-indigo-800 text-sm">
+                        Final Amount:
+                      </span>
+                      <span className="font-bold text-indigo-700 text-xl">
+                        Rs.{" "}
+                        {Math.max(
+                          0,
+                          editLogForm.quantity * editLogForm.costPrice +
+                            (editingLog.vatAmount || 0) -
+                            (editingLog.type === "purchase" ? editLogForm.discountAmount || 0 : 0),
+                        ).toFixed(2)}
+                      </span>
+                    </div>
                   </div>
                 )}
 
@@ -3816,9 +3921,14 @@ export default function StoreDashboard({
                     const itemTotal = item.quantity * (item.costPrice || 0);
                     return sum + (item.vatEnabled ? itemTotal * (newPurchase.vatRate / 100) : 0);
                   }, 0);
-                  const grandTotal = subtotal + vatAmount;
+                  const grossTotal = subtotal + vatAmount;
+                  const discount = Math.max(
+                    0,
+                    Math.min(newPurchase.discountAmount || 0, grossTotal),
+                  );
+                  const finalAmount = Math.max(0, grossTotal - discount);
                   return subtotal > 0 ? (
-                    <div className="bg-indigo-50 p-4 rounded-xl space-y-1 mt-2">
+                    <div className="bg-indigo-50 p-4 rounded-xl space-y-2 mt-2">
                       <div className="flex justify-between items-center">
                         <span className="font-bold text-indigo-700 text-sm">Subtotal:</span>
                         <span className="font-bold text-indigo-700">Rs. {subtotal.toFixed(2)}</span>
@@ -3831,10 +3941,33 @@ export default function StoreDashboard({
                           <span className="font-bold text-indigo-700">Rs. {vatAmount.toFixed(2)}</span>
                         </div>
                       )}
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-indigo-700 text-sm">Grand Total:</span>
+                      <div className="flex justify-between items-center gap-3">
+                        <label className="font-bold text-indigo-700 text-sm">
+                          Discounted Amount:
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-indigo-600">- Rs.</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={grossTotal}
+                            step="0.01"
+                            value={newPurchase.discountAmount || ""}
+                            onChange={(e) =>
+                              setNewPurchase({
+                                ...newPurchase,
+                                discountAmount: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            placeholder="0.00"
+                            className="w-28 px-3 py-1.5 bg-white border border-indigo-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-right text-indigo-900 text-sm"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-between items-center pt-2 border-t border-indigo-200/70">
+                        <span className="font-bold text-indigo-800 text-sm">Final Amount:</span>
                         <span className="font-bold text-indigo-700 text-xl">
-                          Rs. {grandTotal.toFixed(2)}
+                          Rs. {finalAmount.toFixed(2)}
                         </span>
                       </div>
                     </div>
@@ -4304,6 +4437,8 @@ export default function StoreDashboard({
                 const first = items[0];
                 const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
                 const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
+                const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
+                const finalTotal = Math.max(0, subtotal + vatTotal - discountTotal);
                 return (
                   <>
                     <p className="text-gray-500 font-medium mb-6">
@@ -4338,8 +4473,11 @@ export default function StoreDashboard({
                       {vatTotal > 0 && (
                         <p className="text-gray-500 font-medium">VAT: Rs. {vatTotal.toFixed(2)}</p>
                       )}
+                      {discountTotal > 0 && (
+                        <p className="text-rose-600 font-medium">Discount: - Rs. {discountTotal.toFixed(2)}</p>
+                      )}
                       <p className="text-gray-900 font-bold text-lg">
-                        Grand Total: Rs. {(subtotal + vatTotal).toFixed(2)}
+                        Final Amount: Rs. {finalTotal.toFixed(2)}
                       </p>
                     </div>
                   </>
