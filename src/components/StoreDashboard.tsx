@@ -3785,9 +3785,30 @@ export default function StoreDashboard({
                               type="text"
                               required
                               value={item.productName}
-                              onChange={(e) =>
-                                updatePurchaseItemRow(index, { productName: e.target.value })
-                              }
+                              onChange={(e) => {
+                                const name = e.target.value;
+                                // Auto-select the category once the typed/
+                                // picked name exactly matches an existing
+                                // product — but only when every product
+                                // with that name shares one category, so we
+                                // don't guess wrong for a name used in both
+                                // Store and Canteen, for example.
+                                const matches = products.filter(
+                                  (p) =>
+                                    p.name.trim().toLowerCase() ===
+                                    name.trim().toLowerCase(),
+                                );
+                                const uniqueCategories = Array.from(
+                                  new Set(matches.map((p) => p.category)),
+                                );
+                                const patch: Partial<PurchaseItemRow> = {
+                                  productName: name,
+                                };
+                                if (uniqueCategories.length === 1) {
+                                  patch.category = uniqueCategories[0] as StoreCategory;
+                                }
+                                updatePurchaseItemRow(index, patch);
+                              }}
                               className="w-full px-3 py-2 bg-white border-none rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none font-medium text-sm"
                               placeholder="Product name"
                               list="product-list-purchase"
