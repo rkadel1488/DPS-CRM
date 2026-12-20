@@ -1145,6 +1145,19 @@ export default function StoreDashboard({
     );
   }, [visiblePurchases, purchasePage, itemsPerPage]);
 
+  // Invoices group every purchase line by bill number. This used to be
+  // recomputed inline on every render (twice, once per desktop/mobile
+  // layout) over the full unbounded logs array, which made every
+  // keystroke anywhere in Store lag once logs grew past a few hundred.
+  const invoiceEntries = useMemo(() => {
+    const grouped: Record<string, StorePurchase[]> = {};
+    for (const log of logs) {
+      if (log.type !== "purchase" || !log.billNumber) continue;
+      (grouped[log.billNumber] ??= []).push(log);
+    }
+    return Object.entries(grouped);
+  }, [logs]);
+
   // Serial numbers restart at 1 for each date (lists are sorted by date)
   const dailySerials = (list: StorePurchase[]) => {
     const serials = new Map<string, number>();
@@ -2235,15 +2248,7 @@ export default function StoreDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {Object.entries(
-                    logs
-                      .filter((log) => log.type === "purchase" && log.billNumber)
-                      .reduce<Record<string, StorePurchase[]>>((acc, log) => {
-                        const key = log.billNumber as string;
-                        acc[key] = acc[key] ? [...acc[key], log] : [log];
-                        return acc;
-                      }, {})
-                  ).map(([billNumber, items]) => {
+                  {invoiceEntries.map(([billNumber, items]) => {
                     const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
                     const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
                     const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
@@ -2305,7 +2310,7 @@ export default function StoreDashboard({
                       </tr>
                     );
                   })}
-                  {logs.filter((log) => log.type === "purchase" && log.billNumber).length === 0 && (
+                  {invoiceEntries.length === 0 && (
                     <tr>
                       <td colSpan={isAdmin ? 8 : 7} className="p-8 text-center text-gray-500">
                         No invoices found
@@ -2317,15 +2322,7 @@ export default function StoreDashboard({
             </div>
 
             <div className="lg:hidden divide-y divide-gray-100">
-              {Object.entries(
-                logs
-                  .filter((log) => log.type === "purchase" && log.billNumber)
-                  .reduce<Record<string, StorePurchase[]>>((acc, log) => {
-                    const key = log.billNumber as string;
-                    acc[key] = acc[key] ? [...acc[key], log] : [log];
-                    return acc;
-                  }, {})
-              ).map(([billNumber, items]) => {
+              {invoiceEntries.map(([billNumber, items]) => {
                 const subtotal = items.reduce((sum, l) => sum + (l.totalCost || 0), 0);
                 const vatTotal = items.reduce((sum, l) => sum + (l.vatAmount || 0), 0);
                 const discountTotal = items.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
@@ -2379,7 +2376,7 @@ export default function StoreDashboard({
                   </div>
                 );
               })}
-              {logs.filter((log) => log.type === "purchase" && log.billNumber).length === 0 && (
+              {invoiceEntries.length === 0 && (
                 <div className="p-8 text-center text-sm font-medium text-gray-500">
                   No invoices found
                 </div>
