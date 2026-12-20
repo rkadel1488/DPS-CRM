@@ -229,10 +229,12 @@ export default function StoreDashboard({
       },
     );
 
+    // No limit: older entries would silently vanish from the whole screen
+    // (filters, exports, ledgers) once newer ones pushed past the cap.
+    // Use Settings → Delete Entries Older Than 6 Months to trim growth.
     const qLogs = query(
       collection(db, "store_purchases"),
       orderBy("purchaseDate", "desc"),
-      limit(500),
     );
     const unsubscribeLogs = onSnapshot(
       qLogs,
