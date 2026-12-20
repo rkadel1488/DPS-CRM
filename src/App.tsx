@@ -195,6 +195,17 @@ class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: any, errorInfo: any) {
     console.error("ErrorBoundary caught an error", error, errorInfo);
+    // A lazy-loaded tab's JS chunk 404s after a new deploy replaces dist/
+    // with new filenames while the user still has the old page open.
+    // One auto-reload fetches the fresh index.html/chunk map and fixes it;
+    // the sessionStorage flag stops a second reload if it's a real failure.
+    const isStaleChunk = /dynamically imported module|error loading dynamically/i.test(
+      error?.message || "",
+    );
+    if (isStaleChunk && !sessionStorage.getItem("chunk-reload-attempted")) {
+      sessionStorage.setItem("chunk-reload-attempted", "1");
+      clearCachesAndReload();
+    }
   }
 
   componentDidMount() {
