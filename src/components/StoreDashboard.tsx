@@ -1029,6 +1029,15 @@ export default function StoreDashboard({
     );
   }, [filteredProducts, inventoryPage, itemsPerPage]);
 
+  // getProductInventoryValue scans the full logs array per product; the
+  // desktop and mobile layouts each call it per row, doubling the work.
+  // Computed once per visible page instead.
+  const inventoryValueById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of paginatedProducts) map.set(p.id, getProductInventoryValue(p));
+    return map;
+  }, [paginatedProducts, logs]);
+
   const matchesDateFilter = (
     dateVal: any,
     filter: "all" | "today" | "yesterday" | "custom",
@@ -1453,7 +1462,7 @@ export default function StoreDashboard({
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {paginatedProducts.map((product) => {
-                    const inventoryValue = getProductInventoryValue(product);
+                    const inventoryValue = inventoryValueById.get(product.id) ?? 0;
                     return (
                       <tr
                         key={product.id}
@@ -1538,7 +1547,7 @@ export default function StoreDashboard({
 
             <div className="md:hidden divide-y divide-gray-100">
               {paginatedProducts.map((product) => {
-                const inventoryValue = getProductInventoryValue(product);
+                const inventoryValue = inventoryValueById.get(product.id) ?? 0;
                 return (
                   <div key={product.id} className="p-4 bg-white">
                     <button
