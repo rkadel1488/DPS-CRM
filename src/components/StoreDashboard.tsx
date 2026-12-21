@@ -1192,12 +1192,21 @@ export default function StoreDashboard({
     );
   };
 
-  const reorderProducts = products
-    .filter((p) => {
-      if (orderCategoryFilter !== "All" && p.category !== orderCategoryFilter) return false;
-      return isFastMoving(p.name) ? p.currentStock <= 2 : p.currentStock <= 0;
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+  // These scan the full logs array once per product (fast-moving check,
+  // last-out-date) and ran unconditionally on every render regardless of
+  // active tab -- fine when logs was capped at 500, but O(products x logs)
+  // on every click once that cap was removed. Memoized so they only
+  // recompute when the underlying data actually changes.
+  const reorderProducts = useMemo(
+    () =>
+      products
+        .filter((p) => {
+          if (orderCategoryFilter !== "All" && p.category !== orderCategoryFilter) return false;
+          return isFastMoving(p.name) ? p.currentStock <= 2 : p.currentStock <= 0;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [products, logs, orderCategoryFilter],
+  );
 
   const getLastOutDate = (productName: string) => {
     const outLogs = logs.filter(
@@ -1213,22 +1222,31 @@ export default function StoreDashboard({
     );
   };
 
-  const autoUnusedProducts = products.filter((p) => {
-    if (p.currentStock <= 0) return false;
-    const lastOutDate = getLastOutDate(p.name);
-    if (!lastOutDate) return true;
-    const daysSince =
-      (Date.now() - new Date(lastOutDate).getTime()) / (1000 * 60 * 60 * 24);
-    return daysSince > UNUSED_DAYS_THRESHOLD;
-  });
+  const autoUnusedProducts = useMemo(
+    () =>
+      products.filter((p) => {
+        if (p.currentStock <= 0) return false;
+        const lastOutDate = getLastOutDate(p.name);
+        if (!lastOutDate) return true;
+        const daysSince =
+          (Date.now() - new Date(lastOutDate).getTime()) / (1000 * 60 * 60 * 24);
+        return daysSince > UNUSED_DAYS_THRESHOLD;
+      }),
+    [products, logs],
+  );
 
-  const manualUnusedItems = unusedItems.filter(
-    (u) => !logs.some(
-      (l) =>
-        l.type === "out" &&
-        l.productName.toLowerCase() === u.productName.toLowerCase() &&
-        new Date(l.purchaseDate) > new Date(u.addedAt),
-    ),
+  const manualUnusedItems = useMemo(
+    () =>
+      unusedItems.filter(
+        (u) =>
+          !logs.some(
+            (l) =>
+              l.type === "out" &&
+              l.productName.toLowerCase() === u.productName.toLowerCase() &&
+              new Date(l.purchaseDate) > new Date(u.addedAt),
+          ),
+      ),
+    [unusedItems, logs],
   );
 
   return (
