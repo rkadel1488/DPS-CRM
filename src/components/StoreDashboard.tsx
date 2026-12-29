@@ -760,20 +760,26 @@ export default function StoreDashboard({
     if (!isAdmin || !isAddingLog) return;
 
     const validItems = newLog.items.filter(
-      (it) => it.productName.trim() && it.quantity > 0
+      (it) =>
+        it.productName.trim() &&
+        (isAddingLog === "in" ? it.quantity !== 0 : it.quantity > 0)
     );
     if (validItems.length === 0) return;
 
-    // Validate all "out" items against stock before writing anything
-    if (isAddingLog === "out") {
-      for (const it of validItems) {
-        const existing = products.find(
-          (p) => p.name.toLowerCase() === it.productName.toLowerCase() && p.category === newLog.category
-        );
-        if (existing && it.quantity > existing.currentStock) {
-          alert(`Cannot log ${it.quantity} of "${it.productName}" out — only ${existing.currentStock} in stock. Stock cannot go negative.`);
-          return;
-        }
+    // "out" quantities are always positive (stock removed); "in" allows a
+    // negative quantity too, as a downward stock adjustment. Either way,
+    // stock can't go negative.
+    for (const it of validItems) {
+      const existing = products.find(
+        (p) => p.name.toLowerCase() === it.productName.toLowerCase() && p.category === newLog.category
+      );
+      const resultingStock =
+        isAddingLog === "out"
+          ? (existing?.currentStock ?? 0) - it.quantity
+          : (existing?.currentStock ?? 0) + it.quantity;
+      if (resultingStock < 0) {
+        alert(`Cannot adjust "${it.productName}" — stock cannot go negative (currently ${existing?.currentStock ?? 0}).`);
+        return;
       }
     }
 
@@ -3354,12 +3360,12 @@ export default function StoreDashboard({
                         <div className="grid grid-cols-2 gap-2">
                           <input
                             type="number"
-                            min="1"
+                            min={isAddingLog === "in" ? undefined : "1"}
                             required
                             value={item.quantity || ""}
                             onChange={(e) => updateLogItemRow(index, { quantity: Number(e.target.value) })}
                             className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none font-medium text-sm text-gray-900"
-                            placeholder="Quantity"
+                            placeholder={isAddingLog === "in" ? "Quantity (negative to adjust down)" : "Quantity"}
                           />
                           <input
                             type="number"
@@ -3384,7 +3390,8 @@ export default function StoreDashboard({
                                 Book Page No: <strong className="text-gray-800">{matched.bookPageNo}</strong>
                               </span>
                             )}
-                            {isAddingLog === "out" && item.quantity > matched.currentStock && (
+                            {((isAddingLog === "out" && item.quantity > matched.currentStock) ||
+                              (isAddingLog === "in" && matched.currentStock + item.quantity < 0)) && (
                               <span className="text-rose-600 font-bold">Not enough stock!</span>
                             )}
                           </div>
