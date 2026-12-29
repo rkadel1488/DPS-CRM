@@ -103,6 +103,7 @@ export default function StoreDashboard({
     items: PurchaseItemRow[];
     vatRate: number;
     discountAmount: number;
+    manualVatAmount: number;
   }>({
     billNumber: "",
     supplier: "",
@@ -111,6 +112,7 @@ export default function StoreDashboard({
     items: [{ productName: "", quantity: 0, costPrice: 0, vatEnabled: false }],
     vatRate: 13,
     discountAmount: 0,
+    manualVatAmount: 0,
   });
   const [selectedInvoiceBillNumber, setSelectedInvoiceBillNumber] = useState<string | null>(null);
 
@@ -908,6 +910,12 @@ export default function StoreDashboard({
         Math.min(newPurchase.discountAmount || 0, totalGross),
       );
       let remainingDiscount = Math.round(totalDiscount * 100) / 100;
+      // Manual VAT (typed directly, independent of the per-item VAT
+      // checkbox/rate) is distributed across items the same way as
+      // discount, so ledger/invoice totals -- which sum each item's
+      // vatAmount -- stay accurate.
+      const totalManualVat = Math.max(0, newPurchase.manualVatAmount || 0);
+      let remainingManualVat = Math.round(totalManualVat * 100) / 100;
       const lastPositiveIdx = itemBreakdowns.reduce(
         (last, b, idx) => (b.gross > 0 ? idx : last),
         -1,
@@ -924,6 +932,16 @@ export default function StoreDashboard({
             remainingDiscount = Math.max(0, remainingDiscount - itemDiscount);
           }
         }
+        let itemManualVat = 0;
+        if (totalManualVat > 0 && totalGross > 0 && gross > 0) {
+          if (idx === lastPositiveIdx) {
+            itemManualVat = Math.max(0, Math.round(remainingManualVat * 100) / 100);
+          } else {
+            itemManualVat = Math.round(((gross / totalGross) * totalManualVat) * 100) / 100;
+            remainingManualVat = Math.max(0, remainingManualVat - itemManualVat);
+          }
+        }
+        const finalVatAmount = vatAmount + itemManualVat;
         const itemCategory = item.category || newPurchase.category;
         const logData: Omit<StorePurchase, "id"> = {
           type: "purchase",
@@ -936,8 +954,8 @@ export default function StoreDashboard({
           billNumber,
           purchaseDate: new Date(newPurchase.purchaseDate).toISOString(),
           recordedBy: profile?.displayName || "Admin",
-          ...(item.vatEnabled
-            ? { vatRate: newPurchase.vatRate, vatAmount }
+          ...(finalVatAmount > 0
+            ? { vatAmount: finalVatAmount, ...(item.vatEnabled ? { vatRate: newPurchase.vatRate } : {}) }
             : {}),
           ...(itemDiscount > 0 ? { discountAmount: itemDiscount } : {}),
         };
@@ -980,6 +998,7 @@ export default function StoreDashboard({
         items: [{ productName: "", quantity: 0, costPrice: 0, vatEnabled: false }],
         vatRate: prev.vatRate,
         discountAmount: 0,
+        manualVatAmount: 0,
       }));
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, "store_purchases");
@@ -3971,11 +3990,13 @@ export default function StoreDashboard({
                     (sum, item) => sum + item.quantity * (item.costPrice || 0),
                     0,
                   );
-                  const vatAmount = newPurchase.items.reduce((sum, item) => {
+                  const autoVatAmount = newPurchase.items.reduce((sum, item) => {
                     const itemTotal = item.quantity * (item.costPrice || 0);
                     return sum + (item.vatEnabled ? itemTotal * (newPurchase.vatRate / 100) : 0);
                   }, 0);
-                  const grossTotal = subtotal + vatAmount;
+                  const manualVat = Math.max(0, newPurchase.manualVatAmount || 0);
+                  const totalVat = autoVatAmount + manualVat;
+                  const grossTotal = subtotal + totalVat;
                   const discount = Math.max(
                     0,
                     Math.min(newPurchase.discountAmount || 0, grossTotal),
@@ -4010,12 +4031,34 @@ export default function StoreDashboard({
                           />
                         </div>
                       </div>
-                      {vatAmount > 0 && (
+                      <div className="flex justify-between items-center gap-3">
+                        <label className="font-bold text-indigo-700 text-sm">
+                          VAT:
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-indigo-600">+ Rs.</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={newPurchase.manualVatAmount || ""}
+                            onChange={(e) =>
+                              setNewPurchase({
+                                ...newPurchase,
+                                manualVatAmount: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            placeholder="0.00"
+                            className="w-28 px-3 py-1.5 bg-white border border-indigo-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-right text-indigo-900 text-sm"
+                          />
+                        </div>
+                      </div>
+                      {autoVatAmount > 0 && (
                         <div className="flex justify-between items-center">
                           <span className="font-bold text-indigo-700 text-sm">
-                            VAT ({newPurchase.vatRate}%):
+                            VAT from ticked items ({newPurchase.vatRate}%):
                           </span>
-                          <span className="font-bold text-indigo-700">Rs. {vatAmount.toFixed(2)}</span>
+                          <span className="font-bold text-indigo-700">Rs. {autoVatAmount.toFixed(2)}</span>
                         </div>
                       )}
                       <div className="flex justify-between items-center pt-2 border-t border-indigo-200/70">
