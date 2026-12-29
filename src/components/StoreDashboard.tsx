@@ -4212,6 +4212,9 @@ export default function StoreDashboard({
                         <th className="p-3 font-bold text-gray-500 uppercase tracking-wider text-right">Balance</th>
                         <th className="p-3 font-bold text-gray-500 uppercase tracking-wider hidden sm:table-cell">Remarks</th>
                         <th className="p-3 font-bold text-gray-500 uppercase tracking-wider hidden md:table-cell">By</th>
+                        {isAdmin && (
+                          <th className="p-3 font-bold text-gray-500 uppercase tracking-wider text-right pr-4">Actions</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -4267,10 +4270,11 @@ export default function StoreDashboard({
                         </td>
                         <td className="p-3 text-gray-400 hidden sm:table-cell">—</td>
                         <td className="p-3 text-gray-400 hidden md:table-cell">—</td>
+                        {isAdmin && <td className="p-3 pr-4">&nbsp;</td>}
                       </tr>
                       {ledgerRows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="p-6 text-center text-gray-500">No movement history</td>
+                          <td colSpan={isAdmin ? 7 : 6} className="p-6 text-center text-gray-500">No movement history</td>
                         </tr>
                       )}
                       {ledgerRows.map((row) => (
@@ -4285,6 +4289,17 @@ export default function StoreDashboard({
                           <td className="p-3 font-bold text-right text-gray-900">{row.balance}</td>
                           <td className="p-3 text-gray-500 hidden sm:table-cell">{row.supplier || "—"}</td>
                           <td className="p-3 text-gray-500 hidden md:table-cell">{row.recordedBy}</td>
+                          {isAdmin && (
+                            <td className="p-3 pr-4 text-right">
+                              <button
+                                onClick={() => setLogToDelete(row)}
+                                className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                title="Delete entry"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
